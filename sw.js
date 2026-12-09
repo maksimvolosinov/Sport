@@ -1,13 +1,19 @@
 // Офлайн-кэш: приложение работает в зале без интернета.
-const CACHE = 'gym-v1';
+const CACHE = 'gym-v2';
 const ASSETS = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/program.js', 'js/exercises.js',
+  'js/app.js', 'js/program.js', 'js/exercises.js', 'js/details.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
+// Фото упражнений — для офлайна в зале.
+const IDS = 'squat legpress hack goblet bulgarian lunge stepup rdl deadlift dbrdl hipthrust hyper legext legcurl seatcurl calfstand calfseat bench dbbench machpress inclinedb inclinebb dips cablefly pecdeck ohp dbohp machohp lateral cablelateral reverfly facepull pullup latpull latpullnarrow bbrow dbrow cablerow chestrow bbcurl dbcurl hammer preacher pushdown ohext skull cablecrunch hangraise plank'.split(' ');
+const IMAGES = IDS.flatMap(id => [`img/ex/${id}-0.jpg`, `img/ex/${id}-1.jpg`]);
+
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE)
+    .then(c => c.addAll(ASSETS).then(() => c.addAll(IMAGES).catch(() => {})))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {

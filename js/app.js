@@ -1,4 +1,5 @@
-import { BY_ID, MUSCLE_LABELS, PATTERN_LABELS } from './exercises.js';
+import { BY_ID, EXERCISES, MUSCLE_LABELS, PATTERN_LABELS } from './exercises.js';
+import { DETAILS, EQUIP, LOAD_HINT, plateLoad, startWeight } from './details.js';
 import { generateProgram, nutrition, candidates, e1rm, SCHEDULES } from './program.js';
 
 // ── Хранилище ───────────────────────────────────────────────────
@@ -51,7 +52,15 @@ function suggestion(plan) {
   const ex = BY_ID[plan.id];
   const last = lastEntry(plan.id);
   const { deload } = cycleInfo();
-  if (!last) return { w: '', reps: plan.repMax, note: 'Первый раз: подбери вес, с которым сделаешь верхнюю границу повторов с запасом 2 повтора.' };
+  if (!last) {
+    const d = DETAILS[plan.id];
+    if (d?.load === 'bw') return { w: 0, reps: plan.repMin, note: plan.id === 'pullup'
+      ? 'Своим весом. Если не получается 5 раз — делай в гравитроне или замени на тягу верхнего блока.'
+      : 'Своим весом. Когда легко делаешь верх диапазона — добавь блин/гантель.' };
+    const sw = startWeight(plan.id, S.profile, currentWeight());
+    if (sw) return { w: sw, reps: plan.repMin, note: `Первый раз: ориентир под тебя ≈ ${fmtW(sw)} кг. Сделай пробный подход: если ${plan.repMax}+ повторов даются легко — добавь вес, если не выходит ${plan.repMin} — убавь.` };
+    return { w: '', reps: plan.repMax, note: 'Первый раз: подбери вес, с которым сделаешь верхнюю границу повторов с запасом 2 повтора.' };
+  }
   const done = last.entry.sets.filter(s => s.done);
   const topW = Math.max(...done.map(s => +s.w || 0));
   const atTop = done.filter(s => (+s.w || 0) === topW);
@@ -66,14 +75,14 @@ function suggestion(plan) {
 
 // ── Навигация ───────────────────────────────────────────────────
 let tab = 'today';
-let ui = { openTips: new Set(), progressEx: null, editing: false, swapFor: null, histOpen: null };
+let ui = { openTips: new Set(), progressEx: null, editing: false, swapFor: null, histOpen: null, libMuscle: 'all', libOpen: null };
 
 function render() {
   const app = $('#app');
   if (!S.profile || ui.editing) { app.innerHTML = viewOnboarding(); $('#tabbar').hidden = true; return; }
   $('#tabbar').hidden = false;
   document.querySelectorAll('#tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  const views = { today: viewToday, program: viewProgram, progress: viewProgress, food: viewFood, profile: viewProfile };
+  const views = { today: viewToday, program: viewProgram, library: viewLibrary, progress: viewProgress, food: viewFood, profile: viewProfile };
   app.innerHTML = (S.session && tab === 'today') ? viewSession() : views[tab]();
   if (tab === 'progress') drawCharts();
   renderTimer();
@@ -216,8 +225,11 @@ function viewSession() {
         </div>
         <button class="icon-btn" data-act="tip" data-ex="${ex.id}" aria-label="Техника">?</button>
       </div>
-      ${ui.openTips.has(ex.id) ? `<p class="tip">${esc(ex.tip)}</p>` : ''}
+      ${exImg(ex.id)}
+      ${equipLine(ex.id)}
+      ${ui.openTips.has(ex.id) ? techBlock(ex.id) : ''}
       <p class="hint">${esc(e.note)}</p>
+      ${DETAILS[ex.id]?.load === 'bar' ? `<p class="plates" data-plates="${ei}">${platesText(e.sets.find(x => !x.done)?.w ?? e.sets[0].w, ex.id)}</p>` : ''}
       ${e.plan.main && firstW > 20 ? `<p class="warmup">Разминка: ${[[0.5, 8], [0.7, 4], [0.85, 2]].map(([k, r]) => `${fmtW(round05(firstW * k))}×${r}`).join(' → ')}</p>` : ''}
       <div class="sets">
         <div class="set-row head"><span>#</span><span>кг</span><span>${ex.timed ? 'сек' : 'повт'}</span><span></span></div>
@@ -325,13 +337,15 @@ function viewProgram() {
       return `
       <div class="prog-ex">
         <div class="prog-line">
-          <div><b>${esc(ex.name)}</b>${e.main ? ' <span class="tag">основное</span>' : ''}<div class="muted small">${e.sets} × ${e.repMin}–${e.repMax}${ex.timed ? ' сек' : ''} · отдых ${fmtTime(e.rest)}</div></div>
+          ${exThumb(ex.id)}
+          <div class="grow"><b>${esc(ex.name)}</b>${e.main ? ' <span class="tag">основное</span>' : ''}<div class="muted small">${e.sets} × ${e.repMin}–${e.repMax}${ex.timed ? ' сек' : ''} · отдых ${fmtTime(e.rest)}${weightLabel(e)}</div>
+          <div class="muted small">${esc(equipShort(ex.id))}</div></div>
           <div class="prog-btns">
             <button class="icon-btn" data-act="tip" data-ex="${ex.id}" aria-label="Техника">?</button>
             <button class="icon-btn" data-act="swap" data-key="${key}" aria-label="Заменить">⇄</button>
           </div>
         </div>
-        ${ui.openTips.has(ex.id) ? `<p class="tip">${esc(ex.tip)}</p>` : ''}
+        ${ui.openTips.has(ex.id) ? exImg(ex.id) + techBlock(ex.id) : ''}
         ${ui.swapFor === key ? `<div class="swap"><div class="small muted">Заменить на (${PATTERN_LABELS[e.pattern]}):</div><div class="chips">${
           candidates(e.pattern, S.profile).filter(c => c.id !== e.id).map(c => `<button class="chip-btn" data-act="do-swap" data-key="${key}" data-ex="${c.id}">${esc(c.name)}</button>`).join('') || '<span class="muted small">Нет безопасных альтернатив</span>'
         }</div></div>` : ''}
@@ -342,6 +356,83 @@ function viewProgram() {
   <section class="card note small">
     Каждые 5 недель — неделя разгрузки (приложение предупредит само). Если упражнение вызывает боль в суставах — замени его кнопкой ⇄.
   </section>`;
+}
+
+// ── Картинки, снаряды, веса ─────────────────────────────────────
+function exImg(id) {
+  return `<div class="eximg" role="img" aria-label="${esc(BY_ID[id].name)}: старт и финиш движения">
+    <img src="img/ex/${id}-0.jpg" alt="" loading="lazy"><img src="img/ex/${id}-1.jpg" alt="" loading="lazy" class="b"></div>`;
+}
+function exThumb(id) {
+  return `<div class="exthumb"><img src="img/ex/${id}-0.jpg" alt="" loading="lazy"><img src="img/ex/${id}-1.jpg" alt="" loading="lazy" class="b"></div>`;
+}
+function equipShort(id) {
+  return (DETAILS[id]?.equip || []).filter(k => k !== 'belt' && k !== 'plate').map(k => EQUIP[k].split(' (')[0].split(' + ')[0]).join(' · ');
+}
+function equipLine(id) {
+  return `<div class="equip">${(DETAILS[id]?.equip || []).map(k => `<span>${esc(EQUIP[k])}</span>`).join('')}</div>`;
+}
+function techBlock(id) {
+  const ex = BY_ID[id], d = DETAILS[id];
+  return `<div class="tip"><b>Техника.</b> ${esc(ex.tip)}
+    ${d?.m?.length ? `<div class="mistakes"><b>Частые ошибки:</b><ul>${d.m.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${d ? `<div class="muted small">${esc(LOAD_HINT[d.load])}</div>` : ''}</div>`;
+}
+function platesText(w, id) {
+  w = +w;
+  const bar = id === 'preacher' || id === 'skull' ? 10 : 20;
+  if (!w) return '';
+  if (w <= bar) return `Пустой гриф (${bar} кг)${w < bar ? ' — или возьми лёгкий/EZ-гриф' : ''}`;
+  const pl = plateLoad(w, bar);
+  return `🏋️ На каждую сторону: <b>${pl.plates.join(' + ')}</b> кг${pl.rest ? ` <span class="muted">(+${pl.rest} не набрать)</span>` : ''}`;
+}
+function weightLabel(plan) {
+  const d = DETAILS[plan.id];
+  if (d?.load === 'bw') return ' · свой вес';
+  const last = lastEntry(plan.id);
+  if (last) { const s = suggestion(plan); return s.w !== '' ? ` · ${fmtW(s.w)} кг` : ''; }
+  const sw = startWeight(plan.id, S.profile, currentWeight());
+  return sw ? ` · старт ≈${fmtW(sw)} кг${d.load === 'hand' ? ' (гантель)' : ''}` : '';
+}
+
+// ── Справочник упражнений ──────────────────────────────────────
+function viewLibrary() {
+  const prog = program();
+  const inProg = new Set(prog.days.flatMap(d => d.exercises.map(e => e.id)));
+  const lim = S.profile.limits || [];
+  const LIM = { knee: 'колени', back: 'поясница', shoulder: 'плечи', elbow: 'локти' };
+  const list = EXERCISES.filter(e => ui.libMuscle === 'all' || e.muscles.includes(ui.libMuscle));
+  return `
+  <header class="hero"><h1>Упражнения</h1><p>${EXERCISES.length} упражнений: фото, снаряды, вес для тебя и техника.</p></header>
+  <div class="chips scroll">
+    <button class="chip-btn ${ui.libMuscle === 'all' ? 'on' : ''}" data-act="lib-muscle" data-m="all">Все</button>
+    ${Object.entries(MUSCLE_LABELS).map(([k, v]) => `<button class="chip-btn ${ui.libMuscle === k ? 'on' : ''}" data-act="lib-muscle" data-m="${k}">${v}</button>`).join('')}
+  </div>
+  ${list.map(ex => {
+    const d = DETAILS[ex.id];
+    const bad = ex.avoid.filter(a => lim.includes(a));
+    const sw = startWeight(ex.id, S.profile, currentWeight());
+    const open = ui.libOpen === ex.id;
+    return `
+    <section class="card lib ${open ? 'open' : ''}">
+      <button class="lib-head" data-act="lib-open" data-ex="${ex.id}">
+        ${exThumb(ex.id)}
+        <div class="grow">
+          <b>${esc(ex.name)}</b>
+          <div class="muted small">${ex.muscles.map(m => MUSCLE_LABELS[m]).join(', ')} · ${ex.type === 'compound' ? 'базовое' : 'изолирующее'}</div>
+          <div class="small">${inProg.has(ex.id) ? '<span class="ok">✓ в твоей программе</span>' : ''}${bad.length ? `<span class="warn">⚠ не рекомендуется: ${bad.map(b => LIM[b]).join(', ')}</span>` : ''}</div>
+        </div>
+      </button>
+      ${open ? `
+        ${exImg(ex.id)}
+        <h4>Что нужно</h4>${equipLine(ex.id)}
+        <h4>Вес для тебя</h4>
+        <p>${d.load === 'bw' ? 'Собственный вес. Добавляй отягощение, когда легко делаешь верх диапазона.' : sw ? `Стартовый ориентир: <b>${fmtW(sw)} кг</b>${d.load === 'hand' ? ' (каждая гантель)' : ''} на 8–12 повторов.${d.load === 'bar' && sw > 20 ? `<br><span class="small">${platesText(sw, ex.id)}</span>` : ''}` : '—'}
+        ${bestE1rm(ex.id) ? `<br><span class="small muted">Твой расчётный максимум: ${fmtW(Math.round(bestE1rm(ex.id)))} кг</span>` : ''}</p>
+        ${techBlock(ex.id)}` : ''}
+    </section>`;
+  }).join('')}
+  <p class="muted small center">Фото: Free Exercise DB (public domain).</p>`;
 }
 
 // ── Прогресс ────────────────────────────────────────────────────
@@ -529,6 +620,8 @@ document.addEventListener('click', e => {
     case 'del-hist':
       if (confirm('Удалить эту тренировку из истории?')) { S.history = S.history.filter(h => h.id !== t.dataset.id); save(); render(); }
       break;
+    case 'lib-muscle': ui.libMuscle = t.dataset.m; ui.libOpen = null; render(); break;
+    case 'lib-open': ui.libOpen = ui.libOpen === t.dataset.ex ? null : t.dataset.ex; render(); break;
     case 'edit': ui.editing = true; render(); scrollTo(0, 0); break;
     case 'cancel-edit': ui.editing = false; render(); break;
     case 'export': exportData(); break;
@@ -544,6 +637,8 @@ document.addEventListener('input', e => {
     const st = S.session.entries[+t.dataset.e].sets[+t.dataset.s];
     st[t.dataset.field] = t.value === '' ? '' : +t.value;
     save();
+    const pl = document.querySelector(`[data-plates="${t.dataset.e}"]`);
+    if (pl && t.dataset.field === 'w') pl.innerHTML = platesText(st.w, S.session.entries[+t.dataset.e].exId);
   }
 });
 
